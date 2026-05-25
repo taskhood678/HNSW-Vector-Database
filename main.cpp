@@ -6,6 +6,8 @@
 #include <unordered_set>
 #include <algorithm>
 #include <chrono>
+#include <fstream>
+#include <sstream>
 
 using namespace std;
 #define vf vector<float>
@@ -254,6 +256,126 @@ class HNSW{
 
             return results;
         }
+
+        void save_index(string &filename){
+            ofstream out(filename, ios::binary);
+            if(!out){
+                cerr<<"Error: Could not open file for writing.\n";
+                return;
+            }
+
+            //write the core metadata 
+            out.write(reinterpret_cast<const char*>(&ep_node_id), sizeof(int));
+            out.write(reinterpret_cast<const char*>(&max_layer), sizeof(int));
+            out.write(reinterpret_cast<const char*>(&M), sizeof(int));
+
+            int total_nodes =  nodes.size();
+            out.write(reinterpret_cast<const char*>(&total_nodes), sizeof(int));
+
+            //write each node
+            for(const Node& node: nodes){
+                out.write(reinterpret_cast<const char*>(&node.id), sizeof(int));
+
+                //write the raw vector data
+                int data_size = node.data.size();
+                out.write(reinterpret_cast<const char*>(&data_size), sizeof(int));
+                out.write(reinterpret_cast<const char*>(node.data.data()), data_size*sizeof(float));
+
+                //write the graph connections
+                int num_layers=node.neighbours.size();
+                out.write(reinterpret_cast<const char*>(&num_layers), sizeof(int));
+
+                for(int layer=0; layer<num_layers; layer++){
+                    int num_connections = node.neighbours[layer].size();
+                    out.write(reinterpret_cast<const char*>(&num_connections), sizeof(int));
+
+                    if(num_connections>0){
+                        out.write(reinterpret_cast<const char*>(node.neighbours[layer].data()), num_connections*sizeof(int));
+                    }
+                }
+            }
+
+            out.close();
+            cout<<"Index Successfully Saved To: "<<filename<<"\n";
+        }
+
+        void load_index(const string& filename){
+            ifstream in(filename, ios::binary);
+
+            if(!in){
+                cerr<<"Error: Could not open file for reading\n";
+                return;
+            }
+
+            //read core metadata
+            in.read(reinterpret_cast<char*>(&ep_node_id), sizeof(int));
+            in.read(reinterpret_cast<char*>(&max_layer), sizeof(int));
+            in.read(reinterpret_cast<char*>(&M), sizeof(int));
+
+            //re-calculate the constants based on loaded M
+            M_max0=2*M;
+            m_L=1.0f/log(M);
+
+            int total_nodes;
+            in.read(reinterpret_cast<char*>(&total_nodes), sizeof(int));
+            
+            //guard 1
+            if(total_nodes<0 || total_nodes>1000000){
+                cerr<<"Critical Error: Binary File is corrupted. Aborting Load\n";
+                return;
+            }
+
+            //rebuild the nodes vector
+            nodes.clear();
+            nodes.reserve(total_nodes);
+
+            for(int i=0; i<total_nodes; i++){
+                int node_id, data_size;
+                in.read(reinterpret_cast<char*>(&node_id), sizeof(int));
+                in.read(reinterpret_cast<char*>(&data_size), sizeof(int));
+
+                //guard 2
+                if (data_size < 0 || data_size > 10000) {
+                    std::cerr << "[CRASH AVERTED] Corrupted data_size at Node " << i << ": " << data_size << "\n";
+                    return;
+                }
+
+                vf data(data_size);
+                in.read(reinterpret_cast<char*>(data.data()), data_size*sizeof(int));
+
+                int num_layers;
+                in.read(reinterpret_cast<char*>(&num_layers), sizeof(int));
+
+                //guard 3
+                if (num_layers < 0 || num_layers > 100) {
+                    std::cerr << "[CRASH AVERTED] Corrupted num_layers at Node " << i << ": " << num_layers << "\n";
+                    return;
+                }
+                Node new_node(node_id, data, num_layers-1);
+
+                for(int layer=0; layer<num_layers; layer++){
+                    int num_connections;
+                    in.read(reinterpret_cast<char*>(&num_connections), sizeof(int)); 
+
+                    //guard 4
+                    if (num_connections < 0 || num_connections > 10000) {
+                        std::cerr << "[CRASH AVERTED] Corrupted num_connections at Node " << i << " Layer " << layer << ": " << num_connections << "\n";
+                        return;
+                    }
+
+                    new_node.neighbours[layer].resize(num_connections);
+
+                    if(num_connections>0){
+                        in.read(reinterpret_cast<char*>(new_node.neighbours[layer].data()), num_connections*sizeof(int));
+                    }
+                }
+
+                nodes.push_back(new_node);
+            }
+
+            in.close();
+            cout<<"Index Successfully Loaded From: "<<filename<<"\n";
+        }
 };
 
 vf generate_random_vector(int dimensions, mt19937& gen, uniform_real_distribution<float> &dist){
@@ -301,6 +423,10 @@ int main(){
     index.print_stats();
     cout<<"\n";
 
+    //Saves current index as a binary file for later use
+    string filename="test_index.bin";
+    index.save_index(filename);
+
     //random query vector to test with
     vf query = generate_random_vector(d, gen, dist);
 
@@ -347,5 +473,24 @@ int main(){
         cout<<"SUCCESS!! HNSW found the exact true nearest neighbour\n";
     } else {
         cout<<"HNSW approximation missed the #1 nearest neighbour (Recall Miss)\n";
+    }
+
+    //testing the loading binary file function
+    HNSW loaded_index(16);
+    loaded_index.load_index(filename);
+
+    cout<<"\nSearching using the loaded HNSW Graph...\n";
+    auto start_loaded_hnsw = chrono::high_resolution_clock::now();
+
+    auto loaded_results=loaded_index.search_knn(query, k, 50);
+
+    auto end_loaded_hnsw = chrono::high_resolution_clock::now();
+    chrono::duration<double, milli> loaded_hnsw_time = end_loaded_hnsw-start_loaded_hnsw;
+
+    cout<<"Loaded HNSW Time: "<<loaded_hnsw_time.count()<<"ms.\n";
+
+    cout<<"Top "<<k<<" Matches\n";
+    for(size_t i=0; i<loaded_results.size(); i++){
+        cout<<i+1<<". [ID: "<<loaded_results[i].second<<"] - Distance: "<<loaded_results[i].first<<"\n";
     }
 }
