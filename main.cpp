@@ -206,7 +206,7 @@ class HNSW{
             }
         }
 
-        vector<int> search_knn(const vf &query, int k, int ef_search=50){
+        vector<pair<float, int>> search_knn(const vf &query, int k, int ef_search=50){
             if(ep_node_id==-1) {return {};}
 
             int curr_obj = ep_node_id;
@@ -240,10 +240,10 @@ class HNSW{
             //Phase 3
             //format and return results
 
-            vector<int> results;
+            vector<pair<float, int>> results;
 
             while(!top_candidates.empty()){
-                results.push_back(top_candidates.top().second);
+                results.push_back(top_candidates.top());
                 top_candidates.pop();
             }
 
@@ -311,12 +311,15 @@ int main(){
     cout<<"Searching Using HNSW Graph...\n";
 
     auto start_hnsw = chrono::high_resolution_clock::now();
-    vector<int> results=index.search_knn(query, k, 50);
+    auto results=index.search_knn(query, k, 50);
     auto end_hnsw = chrono::high_resolution_clock::now();
 
     chrono::duration<double, milli> hnsw_time=end_hnsw-start_hnsw;
     cout<<"HNSW Time: "<< hnsw_time.count()<<"ms.\n";
-
+    cout<<"Top "<<k<<" HNSW Matches\n";
+    for(size_t i=0; i<results.size(); i++){
+        cout<<i+1<<". [ID: "<<results[i].second<<"] - Distance: "<<results[i].first<<"\n";
+    }
 
     //TEST B: Brute Force O(N) Search
     cout<<"Searching using Brute-Force Linear Scan...\n";
@@ -340,7 +343,7 @@ int main(){
     cout<<"True CLosest ID: "<<true_best_id<<"\n\n";
 
     //Accuracy Check (Recall)
-    if(!results.empty() && results[0]==true_best_id){
+    if(!results.empty() && results[0].second==true_best_id){
         cout<<"SUCCESS!! HNSW found the exact true nearest neighbour\n";
     } else {
         cout<<"HNSW approximation missed the #1 nearest neighbour (Recall Miss)\n";
