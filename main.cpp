@@ -257,6 +257,21 @@ class HNSW{
             return results;
         }
 
+        pair<float, int> brute_force_search(const vf &query){
+            float min_dist=numeric_limits<float>::max();
+            int best_id=-1;
+
+            for(const auto& node: nodes){
+                float dist=distance(query, node.data);
+                if(dist<min_dist){
+                    min_dist=dist;
+                    best_id=node.id;
+                }
+            }
+
+            return {min_dist, best_id};
+        }
+
         void save_index(string &filename){
             ofstream out(filename, ios::binary);
             if(!out){
@@ -387,110 +402,136 @@ vf generate_random_vector(int dimensions, mt19937& gen, uniform_real_distributio
 }
 
 int main(){
-    //database hyperparameters 
-    int n=10000; //total number of vectors to store
-    int d=128;   //dimension of each vector
-    int m=16;    //max connections per node in HNSW graph
-
-    cout << "--- HNSW Vector Database Benchmark ---\n";
-    cout << "Dataset: " << n << " vectors | Dimensions: " << d << "\n\n";
-
-    //setup random number generator
     random_device rd;
     mt19937 gen(rd());
     uniform_real_distribution<float> dist(-1.0f, 1.0f);
 
-    //generate test dataset
-    vector<vf> dataset;
-    dataset.reserve(n);
-    for(int i=0; i<n; i++){
-        dataset.push_back(generate_random_vector(d, gen, dist));
-    }
+    //assuming 128-dimensional space
+    int d=128;
 
-    //build the index
-    HNSW index(m);
-    cout<<"Building Index (Inserting "<<n<<" vectors)...\n";
+    HNSW db(16);
+    bool is_loaded=false;
 
-    auto start_time = chrono::high_resolution_clock::now();
-    for(int i=0; i<n; i++){
-        index.insert(i, dataset[i]);
-    }
+    cout << "=========================================\n";
+    cout << "      HNSW Vector Database Console       \n";
+    cout << "=========================================\n";
+    cout << "Type 'HELP' for commands.\n\n";
 
-    auto end_time = chrono::high_resolution_clock::now();
-    chrono::duration<double, milli> build_time=end_time-start_time;
+    //CLI loop
 
-    cout<<"Index built in: "<<build_time.count()<<"ms.\n";
-    index.print_stats();
-    cout<<"\n";
+    string input_line;
+    while(true){
+        cout<<"HNSW-DB> ";
+        if(!getline(cin, input_line)) break;
 
-    //Saves current index as a binary file for later use
-    string filename="test_index.bin";
-    index.save_index(filename);
+        stringstream ss(input_line);
+        string command;
+        ss>>command;
 
-    //random query vector to test with
-    vf query = generate_random_vector(d, gen, dist);
+        for(auto &c: command) c=toupper(c);
 
-    //The Benchmark: HNSW v/s Brute-Force
-
-    //TEST A: HNSW O(log N) Search
-    int k=5; // Top 5 Matches
-    cout<<"Searching Using HNSW Graph...\n";
-
-    auto start_hnsw = chrono::high_resolution_clock::now();
-    auto results=index.search_knn(query, k, 50);
-    auto end_hnsw = chrono::high_resolution_clock::now();
-
-    chrono::duration<double, milli> hnsw_time=end_hnsw-start_hnsw;
-    cout<<"HNSW Time: "<< hnsw_time.count()<<"ms.\n";
-    cout<<"Top "<<k<<" HNSW Matches\n";
-    for(size_t i=0; i<results.size(); i++){
-        cout<<i+1<<". [ID: "<<results[i].second<<"] - Distance: "<<results[i].first<<"\n";
-    }
-
-    //TEST B: Brute Force O(N) Search
-    cout<<"Searching using Brute-Force Linear Scan...\n";
-
-    auto start_brute = chrono::high_resolution_clock::now();
-    int true_best_id = -1;
-    float min_dist = numeric_limits<float>::max();
-
-    for(int i=0; i<n; i++){
-        float d = distance(query, dataset[i]);
-        if(d<min_dist){
-            min_dist=d;
-            true_best_id = i;
+        if(command=="EXIT"||command=="QUIT"){
+            cout<<"Shutting Down Database...\n";
+            break;
         }
-    }
+        else if(command=="HELP"){
+            cout<<"Available Commands: \n";
+            cout<<" BUILD <N>     - Builds a random graph with N vectors.\n";
+            cout<<" SAVE <file>   - Saves the current file into a binary file.\n";
+            cout<<" LOAD <file>   - Loads a graph from a binary file.\n";
+            cout<<" SEARCH <K>    - Generates a random query and finds the top K matches.\n";
+            cout<<" STATS         - Shows current graph height and node count.\n";
+            cout<<" EXIT          - Closes the application.\n";
+        }
+        else if(command=="BUILD"){
+            int n;
+            if(ss>>n && n>0){
+                cout<<"Building new index with "<<n<<" vectors...\n";
+                db=HNSW(16);
 
-    auto end_brute = chrono::high_resolution_clock::now();
-    chrono::duration<double, milli> brute_time = end_brute-start_brute;
+                auto start = chrono::high_resolution_clock::now();
+                for(int i=0; i<n; i++){
+                    db.insert(i, generate_random_vector(d, gen, dist));
+                }
+                auto end = chrono::high_resolution_clock::now();
+                chrono::duration<double, milli> duration = end-start;
 
-    cout<<"Brute-Force Time: "<<brute_time.count()<<"ms.\n";
-    cout<<"True CLosest ID: "<<true_best_id<<"\n\n";
+                cout<<"Build complete in "<<duration.count()<<"ms.\n";
+                is_loaded=true;
+            } else {
+                cout<<"Error: Please specify a number. Example: BUILD 10000\n.";
+            }
+        }
+        else if(command=="SAVE"){
+            string filename;
+            if(ss>>filename){
+                if(!is_loaded){
+                    cout<<"Error: Database is empty. Nothing to save.\n";
+                } else {
+                    db.save_index(filename);
+                }
+            } else {
+                cout<<"Error: Please specify a file name. Example: SAVE my_graph.bin.\n";
+            }
+        }
+        else if(command=="LOAD"){
+            string filename;
+            if(ss>>filename){
+                db.load_index(filename);
+                is_loaded=true;
+            } else {
+                cout<<"Error: Please specify a file name. Example: LOAD my_graph.bin.\n";
+            }
+        }
+        else if(command=="SEARCH"){
+            int k;
+            if(ss>>k && k>0){
+                if(!is_loaded){
+                    cout << "Error: Database is empty. Please BUILD or LOAD first.\n";
+                    continue;
+                }
 
-    //Accuracy Check (Recall)
-    if(!results.empty() && results[0].second==true_best_id){
-        cout<<"SUCCESS!! HNSW found the exact true nearest neighbour\n";
-    } else {
-        cout<<"HNSW approximation missed the #1 nearest neighbour (Recall Miss)\n";
-    }
+                vf query = generate_random_vector(d, gen, dist);
+                
+                //HNSW Search
+                auto start = chrono::high_resolution_clock::now();
+                auto results = db.search_knn(query, k, 50);
+                auto end = chrono::high_resolution_clock::now();
+                chrono::duration<double, milli> hnsw_time = end-start;
 
-    //testing the loading binary file function
-    HNSW loaded_index(16);
-    loaded_index.load_index(filename);
+                //Brute force Search
+                auto start_bf = chrono::high_resolution_clock::now();
+                auto bf_results = db.brute_force_search(query);
+                auto end_bf = chrono::high_resolution_clock::now();
+                chrono::duration<double, milli> bf_time = end_bf-start_bf;
 
-    cout<<"\nSearching using the loaded HNSW Graph...\n";
-    auto start_loaded_hnsw = chrono::high_resolution_clock::now();
+                //Benchmark Results
+                cout<<"\n--- Benchmark Results ---\n";
+                cout<<"HNSW Time        : "<<hnsw_time.count()<<"ms.\n";
+                cout<<"Brute Force Time : "<<bf_time.count()<<"ms.\n";
+                if(hnsw_time.count()>0){
+                    cout<<"Speedup      : "<<(bf_time.count()/hnsw_time.count())<<"x Faster.\n";
+                }
 
-    auto loaded_results=loaded_index.search_knn(query, k, 50);
+                cout<<"--- Top "<<k<<" Matches ---\n";  
+                for(size_t i=0; i<results.size(); i++){
+                    cout<<i+1<<". [ID: "<<results[i].second<<"] - Distance: "<<results[i].first<<"\n";
+                }
 
-    auto end_loaded_hnsw = chrono::high_resolution_clock::now();
-    chrono::duration<double, milli> loaded_hnsw_time = end_loaded_hnsw-start_loaded_hnsw;
-
-    cout<<"Loaded HNSW Time: "<<loaded_hnsw_time.count()<<"ms.\n";
-
-    cout<<"Top "<<k<<" Matches\n";
-    for(size_t i=0; i<loaded_results.size(); i++){
-        cout<<i+1<<". [ID: "<<loaded_results[i].second<<"] - Distance: "<<loaded_results[i].first<<"\n";
+                if(!results.empty() && results[0].second==bf_results.second){
+                    cout<<"\n[SUCCESS] HNSW matched the Brute-Force true nearest neighbour\n";
+                } else {
+                    cout<<"\n[NOTE] True nearest neighbour was ID: "<<bf_results.second<<" (Distance: "<<bf_results.first<<")\n";
+                }
+            } else {
+                cout<<"Error: Please specify how many results to return. Example: SEARCH 5\n";
+            }
+        }
+        else if(command=="STATS"){
+            db.print_stats();
+        }
+        else if(!command.empty()){
+            cout<<"Error: Unknown command '"<<command<<"'. Type HELP for options.\n";
+        }
     }
 }
