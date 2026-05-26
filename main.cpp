@@ -510,7 +510,7 @@ int main(){
                 cout<<"HNSW Time        : "<<hnsw_time.count()<<"ms.\n";
                 cout<<"Brute Force Time : "<<bf_time.count()<<"ms.\n";
                 if(hnsw_time.count()>0){
-                    cout<<"Speedup      : "<<(bf_time.count()/hnsw_time.count())<<"x Faster.\n";
+                    cout<<"Speedup      : "<<(bf_time.count()/hnsw_time.count())<<"x Faster.\n\n";
                 }
 
                 cout<<"--- Top "<<k<<" Matches ---\n";  
